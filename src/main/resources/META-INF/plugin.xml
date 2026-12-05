@@ -1,28 +1,20 @@
 <idea-plugin>
     <id>local.imecaret</id>
     <name>IME Caret Color</name>
+    <version>1.1.0</version>
     <vendor>local</vendor>
-
+    <idea-version since-build="262" until-build="262.*"/>
     <description><![CDATA[
-        根据输入法中英文状态自动改变编辑器光标颜色。<br/>
-        中文 = 红色 &nbsp;|&nbsp; 英文 = 绿色 &nbsp;|&nbsp; CapsLock = 黄色（最高优先级）<br/>
-        兼容 IdeaVim 的 Normal / Insert 模式：Insert 用细竖线，Normal 用块状光标。<br/>
-        使用平台原生 CaretVisualAttributes，不修改任何配色方案，卸载后无残留。
+        Show the Rime input mode on the editor caret for Weasel on Windows and Squirrel on macOS.<br/>
+        中文红色，英文绿色，Caps Lock 黄色。沿用原有光标形状。
     ]]></description>
-
     <depends>com.intellij.modules.platform</depends>
-
     <extensions defaultExtensionNs="com.intellij">
-        <applicationService
-                serviceInterface="local.imecaret.ImeStateService"
-                serviceImplementation="local.imecaret.ImeStateServiceImpl"/>
-
+        <applicationService serviceImplementation="local.imecaret.ImeCaretService"/>
         <postStartupActivity implementation="local.imecaret.ImeCaretStartupActivity"/>
-
-        <applicationConfigurable
-                parentId="tools"
-                id="local.imecaret.settings"
-                displayName="IME Caret Color"
-                instance="local.imecaret.ImeCaretConfigurable"/>
+        <applicationConfigurable parentId="tools"
+                                 id="local.imecaret.settings"
+                                 displayName="IME Caret Color"
+                                 instance="local.imecaret.ImeCaretConfigurable"/>
     </extensions>
 </idea-plugin>

@@ -1,251 +1,74 @@
 # IME Caret Color
 
-根据输入法中英文状态自动改变 JetBrains IDE 编辑器光标颜色。
+在 JetBrains 编辑器里用光标颜色显示 Rime 的中英文模式。支持 Windows 小狼毫（Weasel）和 macOS 鼠须管（Squirrel）。两个平台安装同一个插件 ZIP，并使用同一个 Rime Lua 脚本。
 
-适配 **IDEA / WebStorm / DataGrip 2026.2**（build 262.x），兼容 **IdeaVim** 的 Normal / Insert 模式。
+| 状态 | 颜色 |
+| --- | --- |
+| Rime 中文 | 红色 |
+| Rime 英文 | 绿色 |
+| Caps Lock | 黄色，优先显示 |
+| 等待当前会话上报 | 编辑器原有颜色 |
 
----
+插件保留 IdeaVim 或编辑器决定的光标形状和粗细，只在内存中修改光标外观。
 
-## 功能
+## 环境
 
-| 状态 | 光标颜色 |
-|---|---|
-| 中文 | 红色 `#E53E3E` |
-| 英文 | 绿色 `#2EC46B` |
-| CapsLock 锁定 | 黄色 `#E8B31E`（优先级最高） |
-
-| IdeaVim 模式 | 光标形状 |
-|---|---|
-| Insert | 竖线 |
-| Normal | 块状 |
-
-**分工原则**：插件只改颜色，形状由 IdeaVim 或主题决定。这样不会与 IdeaVim 争夺光标形状。
-
----
-
-## 工作原理
-
-```
-小狼毫(Rime)               临时文件                       IDE 插件
-─────────────         ─────────────────          ─────────────────
-option_update    →    %TEMP%\rime_ime_state.txt  ←   轮询 40ms
-notifier 事件          ascii=1 source=option         解析 ascii=
-（Shift 切换时）                                      ↓
-                                                CaretVisualAttributes
-                                                （只替换 Color）
-```
-
-### 关键设计
-
-**1. 即时性来自事件回调，不是轮询**
-
-Rime 的 `option_update_notifier` 在 `ascii_mode` 真正切换**之后**触发，写入的必然是切换后的新值。插件侧 40ms 轮询只负责读取。
-
-> 早期版本用 `lua_processor` 挂在 `ascii_composer` 之前，读到的是**按键处理前**的旧值，导致状态永远滞后一拍。这是走过的弯路。
-
-**2. 不修改配色方案**
-
-使用平台原生 `Caret.setVisualAttributes()`，**不写任何 `.icls` 文件**。
-
-- 安装：仅覆盖内存中的光标属性
-- 卸载：光标立即恢复默认，**零残留**
-
-**3. lua 的 func 兼容双签名**
-
-```lua
-function M.func(a, b)
-    -- a 支持 :iter() → filter 模式，透传候选流
-    -- a 不支持     → processor 模式，返回 kNoop(2) 放行
-end
-```
-
-无论挂在 `filters` 还是 `processors` 都不会抛异常。
-
----
-
-## 已知限制（无法解决）
-
-**跨窗口状态不同步**：IDE 内是英文、其他窗口切到中文、再切回 IDE 时，光标会显示红色，直到按一次键才校正。
-
-原因：
-1. 小狼毫按**窗口**分别记录中英状态
-2. Rime lua **不提供窗口焦点回调**（`rime.dll` 中无 `focus_in` / `focus_out` 符号）
-3. 尝试用 `update_notifier` 绕过，但它拿到的 context 不一定是当前窗口的，反而把正确值刷成错误值，已回退
-4. `WeaselNamedPipe` 使用 Boost.Serialization 私有协议（`text_wiarchive`），无文档，不可靠
-
-**IDE 内的 Shift 切换是即时生效的**，这覆盖绝大多数场景。
-
----
+- JetBrains IDE 2026.2（build 262）。Gradle 构建以 IntelliJ IDEA 2026.2.1 SDK 为基准。
+- Windows 上的小狼毫或 macOS 上的鼠须管，且已启用 librime-lua。安装脚本默认修改雾凇拼音（方案 ID 为 rime_ice）。使用其他方案时传入实际的方案 ID。
+- 自动修改 Rime 配置需要 Python 3.9 或以上。Rime 部署完成后，插件和 Lua 脚本运行均无需 Python。
 
 ## 安装
 
-### 1. 编译插件
+1. 从 [构建](#构建) 获取插件 ZIP，在 JetBrains 的 **Settings → Plugins → Install Plugin from Disk** 中安装并重启。
+2. 在仓库根目录运行对应平台的安装命令。
+3. 从小狼毫托盘菜单或鼠须管输入法菜单选择 **重新部署**。切回 IDE，在编辑器里按键或切换 Rime 中英文，确认颜色随状态变化。
+
+### Windows（优先支持）
+
+文件默认位于 `%APPDATA%\Rime`。PowerShell 命令如下。
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+.\rime\install-rime.ps1
+# 使用其他方案或数据目录
+.\rime\install-rime.ps1 -Schema luna_pinyin -RimeDir 'D:\Rime'
 ```
 
-产物：`dist\ime-caret-1.0.0.jar`
+如果 PowerShell 阻止脚本运行，也可以直接执行 `py -3 rime/configure.py install`。卸载上报时运行 `.\rime\uninstall-rime.ps1`（使用与安装相同的参数），然后重新部署。
 
-> `build.ps1` 直接调用 IDE 自带 JBR 的 `javac` + 平台 jar 编译，**不依赖 Gradle 和外网**。
-> 若需标准 Gradle 构建，用 `build.gradle.kts`（需 Gradle 8.5+ 与 IntelliJ Platform Plugin 2.9.0）。
+### macOS
 
-### 2. 安装到 IDE
+文件默认位于 `~/Library/Rime`。终端命令如下。
 
-`Settings → Plugins → 齿轮 → Install Plugin from Disk...` → 选择 `ime-caret-1.0.0.jar` → 重启
-
-**三个 IDE 装同一个 jar。**
-
-或直接复制到插件目录（需先关闭 IDE）：
-
-```
-%APPDATA%\JetBrains\IntelliJIdea2026.2\plugins\ime-caret-1.0.0.jar
-%APPDATA%\JetBrains\WebStorm2026.2\plugins\ime-caret-1.0.0.jar
-%APPDATA%\JetBrains\DataGrip2026.2\plugins\ime-caret-1.0.0.jar
+```sh
+python3 rime/configure.py install
+# 卸载上报
+python3 rime/configure.py uninstall
 ```
 
-### 3. 安装小狼毫侧上报
+自动安装只修改目标方案的补丁条目，保留首次改动前的 `.ime-caret.bak`，重复安装和卸载都会保留之后对其他条目的修改。若脚本报告补丁键冲突或不支持的 YAML 布局，手动将 `rime/lua/ime_caret.lua` 复制到 Rime 用户目录的 lua 子目录，把 `lua_processor@*ime_caret` 放到该方案的 `engine/processors` 中、紧邻 `ascii_composer` 之前，再重新部署。已使用 1.0.0 的用户可直接运行新安装命令迁移旧版补丁。旧版备份仍保留供查阅。
+
+自定义 Rime 用户目录时，安装命令需加 `--rime-dir`，IDE 的 **Help → Edit Custom VM Options** 也要加入 `-Dime.caret.rime.dir=绝对路径`，然后重启。Lua 从 Rime 读取实际用户目录，插件在该目录寻找 `ime-caret.state`。设置页会显示插件正在读取的位置。
+
+## 状态行为
+
+Lua 在按键按下和 `ascii_mode` 变更时发布状态文件，状态文件只包含 `ascii=0` 或 `ascii=1`。返回 IDE 后，上一次激活之前写入的记录会被忽略，光标保持原色直到 Rime 再次上报。跨窗口时通常需要在编辑器里按一次键或切换 Rime 中英文。同一 IDE 的两个窗口如果保持应用处于前台，可能仍要等待下一次 Rime 上报。系统自带输入法与其他第三方输入法的模式不在支持范围内。
+
+如果光标颜色闪烁，请检查是否有其他插件同时设置编辑器光标颜色。
+
+## 构建
+
+需要 JDK 25。Gradle Wrapper 默认下载 IDEA 2026.2.1，也可指定已安装的 262 版 IDE，例如 `-PlocalIde="/Applications/IntelliJ IDEA.app"`。
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\rime\install-rime.ps1
+# Windows
+.\gradlew.bat check buildPlugin verifyPluginStructure
 ```
 
-然后 **右键小狼毫托盘图标 → 重新部署**。
-
-验证：切换中英文后，`%TEMP%\rime_ime_state.txt` 内容应在 `ascii=1` / `ascii=0` 之间变化。
-
----
-
-## 卸载
-
-### 插件
-
-`Settings → Plugins → IME Caret Color → Uninstall`，重启即可。
-不产生任何配置文件，无需清理。
-
-### 小狼毫侧
-
-```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\rime\uninstall-rime.ps1
+```sh
+# macOS
+./gradlew check buildPlugin verifyPluginStructure
 ```
 
-或手动：
+构建产物是 `build/distributions/ime-caret-1.1.0.zip`。Windows 内网环境也可使用 `build.ps1` 通过本地 IDE 库离线打包，例如 `.\build.ps1 -IdeaHome 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.1' -JavaHome 'C:\Java\jdk-25'`，产出的 JAR 位于 `dist/` 下。
 
-1. 删除 `%APPDATA%\Rime\lua\ime_state.lua`
-2. 从 `rime_ice.schema.yaml` 的 `filters:` 列表删除 `- "lua_filter@*ime_state"`
-3. 重新部署
-
----
-
-## 重要注意事项
-
-### ⚠️ 与 Smart Input Pro 冲突
-
-**必须停用 Smart Input Pro**（`Settings → Plugins`）。
-
-两者都调用 `Caret.setVisualAttributes()`，后执行者覆盖前者。实测表现为"颜色闪烁"或"只有某个模式不生效"。
-
-### ⚠️ 部署只能用托盘菜单
-
-`WeaselDeployer.exe /re deploy` 命令行方式在部分环境下会**产生僵尸进程并返回 exit=1**，导致后续部署全部失败（互斥体被占用）。
-
-**必须右键托盘图标 → 重新部署。** 若出现"部署无效"，先用任务管理器检查是否有卡住的 `WeaselDeployer.exe`。
-
-### ⚠️ 修改配置后必须重新部署
-
-Rime 的配置改动不会自动生效，且 `build/` 下的编译产物不会自动重建。
-
-**不要手动删除 `build/` 目录下的文件** —— 命令行部署不可靠时，删了就无法重建。
-
----
-
-## 源码结构
-
-```
-ime-caret/
-├── build.gradle.kts              # 标准 Gradle 构建（可选）
-├── build.ps1                     # 无 Gradle 构建脚本（推荐，离线可用）
-├── gradle.properties
-├── settings.gradle.kts
-├── README.md
-├── src/main/
-│   ├── java/local/imecaret/
-│   │   ├── ImeCaretService.java          # 核心：管理光标外观
-│   │   ├── ImeCaretStartupActivity.java  # 启动时多次重试 attach
-│   │   ├── ImeStateService.java          # 状态服务接口
-│   │   ├── ImeStateServiceImpl.java      # 轮询并解析状态文件
-│   │   ├── ImeState.java                 # 状态枚举
-│   │   ├── VimModeBridge.java            # 反射读 IdeaVim 模式（软依赖）
-│   │   └── ImeCaretConfigurable.java     # 设置页
-│   └── resources/META-INF/plugin.xml
-└── rime/
-    ├── lua/ime_state.lua         # 状态上报
-    ├── install-rime.ps1
-    └── uninstall-rime.ps1
-```
-
-### 关键类说明
-
-**`ImeCaretService`** — 核心逻辑
-
-- 只替换 `CaretVisualAttributes` 的 `Color`，保留 `Shape` / `Weight` / `Thickness`
-- 200ms 定时校正，抢回被其他插件覆盖的颜色
-- 光标位置变化时二次 `invokeLater` 设置，抢占执行顺序
-
-**`ImeCaretStartupActivity`** — 启动初始化
-
-项目打开时编辑器往往尚未创建完毕，因此做 12 次 × 500ms 重试。
-
-> 早期 bug：只调用一次 `applyToAll()`，且遍历的是 `caretListeners`（启动时为空），导致已存在的编辑器永远不被着色。修复方式是主动枚举 `EditorFactory.getAllEditors()`。
-
-**`VimModeBridge`** — IdeaVim 桥接
-
-通过反射调用，未安装 IdeaVim 时全部降级为"当作 Insert 模式"，插件照常加载。
-
-```java
-// 优先 IjVimEditorKt.getVim(Editor)，回退 VimInjector.getEditor(Editor)
-// Mode 是接口，实现类名为 Insert / Normal / Visual ...
-```
-
-**`ImeStateServiceImpl`** — 状态读取
-
-40ms 轮询，只在文件 mtime 变化时读取。解析时按空白分词，能正确处理 `ascii=1 source=option ts=123` 这类带附加字段的格式。
-
----
-
-## 开发备注
-
-### 调试日志
-
-`ImeCaretService.DEBUG_LOG` 改为 `true` 后，IDE 日志中会输出：
-
-```
-[IME-CARET DEBUG] applyTo offset=112 state=ENGLISH color=GREEN shape=BLOCK
-                  vim=vim-absent capsLock=false imeState=ENGLISH
-                  ticks=65 applied=65 errs=0 editors=11
-```
-
-查看位置：`%LOCALAPPDATA%\JetBrains\<IDE>\log\idea.log`
-
-### 编译环境
-
-- 编译器：IDE 自带 JBR（`jbr\bin\javac.exe`），JDK 21+
-- 依赖：IDEA 安装目录 `lib\*.jar`（约 429 个）
-- **无需外网**，`build.ps1` 直接引用本地 jar
-
-### 已核实的关键 API
-
-| API | 位置 |
-|---|---|
-| `CaretVisualAttributes(Color, Weight, Shape, float)` | `intellij.platform.editor.ui.jar` |
-| `Caret.getVisualAttributes()` / `setVisualAttributes()` | 同上 |
-| `EditorFactory.getAllEditors()` | 同上 |
-| `EditorFactory.addEditorFactoryListener(l, disposable)` | 同上 |
-| `IjVimEditorKt.getVim(Editor)` | IdeaVim `vim-engine.jar` |
-| `FormBuilder.createFormBuilder()` | `intellij.platform.ide.jar` |
-
-> 注意：`FormBuilder` **没有** `addLabel(String)` 方法，要用 `addComponent(new JBLabel(...))`。
-
----
-
-*版本 1.0.0 · 2026-12*
+配置脚本的回归测试使用 `python3 -m unittest discover -s tests`（Windows 可用 py -3）。Lua 上报测试使用 `lua tests/test_rime_reporter.lua <空的临时目录>`。

@@ -1,43 +1,27 @@
 package local.imecaret;
 
-import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
-import org.jetbrains.annotations.Nullable;
 
-import javax.swing.*;
+import javax.swing.JComponent;
+import javax.swing.JPanel;
 
-/**
- * 设置界面：只展示状态文件路径与使用说明，不含可持久化选项。
- */
-public class ImeCaretConfigurable implements Configurable {
-
-    private JPanel panel;
-
+public final class ImeCaretConfigurable implements Configurable {
     @Override
     public String getDisplayName() {
         return "IME Caret Color";
     }
 
     @Override
-    public @Nullable JComponent createComponent() {
-        if (panel == null) {
-            ImeStateService svc = ApplicationManager.getApplication().getService(ImeStateService.class);
-            String path = svc == null ? "(unknown)" : svc.getStateFilePath();
-
-            panel = FormBuilder.createFormBuilder()
-                    .addComponent(new JBLabel("光标颜色："))
-                    .addComponent(new JBLabel("　中文 = 红色　｜　英文 = 绿色　｜　CapsLock = 黄色"))
-                    .addComponent(new JBLabel("　IdeaVim：Insert 模式为细竖线，Normal 模式为块状光标"))
-                    .addSeparator()
-                    .addComponent(new JBLabel("小狼毫状态文件："))
-                    .addComponent(new JBLabel("　" + path))
-                    .addComponent(new JBLabel("　由 rime 侧 lua 写入，插件只读监听，不做任何写入"))
-                    .addComponentFillVertically(new JPanel(), 0)
-                    .getPanel();
-        }
-        return panel;
+    public JComponent createComponent() {
+        var path = RimeStateFile.defaultPath();
+        return FormBuilder.createFormBuilder()
+                .addComponent(new JBLabel("中文 = 红色 ｜ 英文 = 绿色 ｜ Caps Lock = 黄色"))
+                .addComponent(new JBLabel("通过 Windows 小狼毫或 macOS 鼠须管上报状态。"))
+                .addComponent(new JBLabel(path == null ? "未配置 Rime 状态文件路径" : path.toString()))
+                .addComponentFillVertically(new JPanel(), 0)
+                .getPanel();
     }
 
     @Override
@@ -46,15 +30,5 @@ public class ImeCaretConfigurable implements Configurable {
     }
 
     @Override
-    public void apply() {
-        ImeStateService svc = ApplicationManager.getApplication().getService(ImeStateService.class);
-        if (svc != null) {
-            svc.reload();
-        }
-    }
-
-    @Override
-    public void disposeUIResources() {
-        panel = null;
-    }
+    public void apply() {}
 }

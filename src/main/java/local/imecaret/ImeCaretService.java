@@ -1,328 +1,180 @@
 package local.imecaret;
 
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationActivationListener;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Caret;
 import com.intellij.openapi.editor.CaretVisualAttributes;
-import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
-import com.intellij.openapi.editor.event.CaretEvent;
-import com.intellij.openapi.editor.event.CaretListener;
-import com.intellij.openapi.editor.event.EditorFactoryEvent;
-import com.intellij.openapi.editor.event.EditorFactoryListener;
+import com.intellij.openapi.wm.IdeFrame;
 import org.jetbrains.annotations.NotNull;
 
-import java.awt.*;
+import java.awt.Color;
+import java.time.Instant;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
-/**
- * 应用级单例：把 IME / CapsLock / Vim 模式映射为原生光标外观。
- *
- * 使用平台的 CaretVisualAttributes（官方 API），因此：
- *   - 光标是原生绘制，像素级正确
- *   - 不写入任何 .icls 配色文件
- *   - 插件卸载后光标自动恢复默认，无残留
- */
-public class ImeCaretService implements Disposable {
+public final class ImeCaretService implements Disposable {
+    private static final Logger LOG = Logger.getInstance(ImeCaretService.class);
+    private static final Color CHINESE = new Color(0xE53E3E);
+    private static final Color ENGLISH = new Color(0x2EC46B);
+    private static final Color CAPS_LOCK = new Color(0xE8B31E);
+    private static final long POLL_MS = 50;
 
-    private static ImeCaretService instance;
+    private final RimeStateFile stateFile = new RimeStateFile(RimeStateFile.defaultPath());
+    private final Map<Caret, Appearance> appearances = new IdentityHashMap<>();
+    private final AtomicBoolean refreshQueued = new AtomicBoolean();
+    private final AtomicBoolean started = new AtomicBoolean();
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "ime-caret-poller");
+        thread.setDaemon(true);
+        return thread;
+    });
 
-    public static synchronized ImeCaretService getInstance() {
-        if (instance == null) {
-            instance = new ImeCaretService();
+    private volatile Instant activated;
+    private volatile Sample sample = new Sample(null, ImeState.UNKNOWN);
+    private volatile boolean disposed;
+    private int ticks;
+
+    private record Sample(Instant activation, ImeState state) {}
+
+    private record Appearance(CaretVisualAttributes original, CaretVisualAttributes applied) {}
+
+    synchronized void start() {
+        if (disposed || !started.compareAndSet(false, true)) {
+            return;
         }
-        return instance;
-    }
-
-    private static final Color COLOR_CHINESE = new Color(0xE5, 0x3E, 0x3E);
-    private static final Color COLOR_ENGLISH = new Color(0x2E, 0xC4, 0x6B);
-    /** CapsLock 锁定：黄色（优先级最高） */
-    private static final Color COLOR_CAPS = new Color(0xE8, 0xB3, 0x1E);
-
-    /** 记录被本服务改过外观的编辑器，卸载时统一还原。 */
-    private final Map<Editor, Boolean> touched = new ConcurrentHashMap<>();
-    private final Map<Editor, CaretListener> caretListeners = new ConcurrentHashMap<>();
-
-    private volatile boolean lastCapsLock = false;
-    private java.util.concurrent.ScheduledExecutorService capsWatcher;
-
-    /** 每个编辑器上次应用的状态签名，用于抑制重复日志。 */
-    private final Map<Editor, String> lastSignature = new ConcurrentHashMap<>();
-
-    /** 轮询诊断计数：ticks=轮询次数, applied=成功派发到 EDT 次数, errors=异常次数 */
-    private volatile long watchTicks = 0;
-    private volatile long watchApplied = 0;
-    private volatile long watchErrors = 0;
-
-    private ImeCaretService() {
-        ImeStateService stateService = ApplicationManager.getApplication()
-                .getService(ImeStateService.class);
-        if (stateService != null) {
-            stateService.addListener(s -> refreshAll());
-        }
-
-        EditorFactory factory = EditorFactory.getInstance();
-
-        factory.addEditorFactoryListener(new EditorFactoryListener() {
+        var app = ApplicationManager.getApplication();
+        app.getMessageBus().connect(this).subscribe(ApplicationActivationListener.TOPIC, new ApplicationActivationListener() {
             @Override
-            public void editorCreated(@NotNull EditorFactoryEvent event) {
-                attach(event.getEditor());
+            public void applicationActivated(@NotNull IdeFrame frame) {
+                activated = Instant.now();
             }
 
             @Override
-            public void editorReleased(@NotNull EditorFactoryEvent event) {
-                detach(event.getEditor());
+            public void applicationDeactivated(@NotNull IdeFrame frame) {
+                activated = null;
+                queueRefresh();
             }
-        }, this);
-
-        startCapsLockWatch();
-    }
-
-    /**
-     * 后台轮询，承担两件事：
-     *   1. CapsLock 在 Windows 上无可订阅事件，只能轮询检测翻转
-     *   2. 周期性校正光标外观 —— IdeaVim 会在 modeChanged / focusGained
-     *      等时机重设光标，那时光标位置没变，监听器收不到，
-     *      必须靠定时校正夺回控制权
-     *
-     * 200ms 一轮，只做轻量比较，开销可忽略。
-     */
-    private void startCapsLockWatch() {
-        capsWatcher = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "ime-caret-caps-watch");
-            t.setDaemon(true);
-            return t;
         });
-        capsWatcher.scheduleWithFixedDelay(() -> {
-            try {
-                lastCapsLock = isCapsLockOn();
-                watchTicks++;
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    watchApplied++;
-                    refreshAll();
-                });
-            } catch (Throwable t) {
-                watchErrors++;
-            }
-        }, 0, 200, java.util.concurrent.TimeUnit.MILLISECONDS);
-    }
-
-    public @NotNull ImeState getEffectiveState() {
-        if (isCapsLockOn()) {
-            return ImeState.CAPS_LOCK;
+        if (app.isActive()) {
+            activated = Instant.now();
         }
-        ImeStateService svc = ApplicationManager.getApplication().getService(ImeStateService.class);
-        return svc == null ? ImeState.ENGLISH : svc.getImeState();
-    }
+        executor.scheduleWithFixedDelay(new Runnable() {
+            private BooleanSupplier caps;
 
-    private boolean isCapsLockOn() {
-        try {
-            return Toolkit.getDefaultToolkit()
-                    .getLockingKeyState(java.awt.event.KeyEvent.VK_CAPS_LOCK);
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /** 诊断：默认不输出，仅供排查颜色异常时临时启用。 */
-    private static final boolean DEBUG_LOG = false;
-
-    /** 诊断：把实际判定结果写入 IDE 日志，用于排查颜色异常。 */
-    public void debugLog(@NotNull String tag) {
-        if (!DEBUG_LOG) {
-            return;
-        }
-        try {
-            boolean caps;
-            String err = "";
-            try {
-                caps = Toolkit.getDefaultToolkit()
-                        .getLockingKeyState(java.awt.event.KeyEvent.VK_CAPS_LOCK);
-            } catch (Throwable t) {
-                caps = false;
-                err = " EX=" + t.getClass().getSimpleName() + ":" + t.getMessage();
-            }
-            ImeStateService svc = ApplicationManager.getApplication().getService(ImeStateService.class);
-            String ime = svc == null ? "null" : svc.getImeState().name();
-            // 二次复测：排除单次调用抖动
-            String recheck;
-            try {
-                boolean c2 = Toolkit.getDefaultToolkit()
-                        .getLockingKeyState(java.awt.event.KeyEvent.VK_CAPS_LOCK);
-                recheck = String.valueOf(c2);
-            } catch (Throwable t2) {
-                recheck = "EX:" + t2.getClass().getSimpleName();
-            }
-            java.util.logging.Logger.getLogger("IMECaret")
-                    .info("[IME-CARET DEBUG] " + tag
-                            + " capsLock=" + caps
-                            + " capsRecheck=" + recheck
-                            + " imeState=" + ime
-                            + " effective=" + getEffectiveState().name()
-                            + " ticks=" + watchTicks
-                            + " applied=" + watchApplied
-                            + " errs=" + watchErrors
-                            + " editors=" + caretListeners.size()
-                            + err);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void attach(@NotNull Editor editor) {
-        if (editor.isDisposed() || caretListeners.containsKey(editor)) {
-            return;
-        }
-        CaretListener listener = new CaretListener() {
             @Override
-            public void caretPositionChanged(@NotNull CaretEvent e) {
-                // 立刻设一次（绝大多数情况生效）
-                applyTo(editor);
-                // 再延后一轮，抢占 IdeaVim 在同一事件链中应用块光标之后的顺序
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    if (!editor.isDisposed()) {
-                        applyTo(editor);
-                    }
-                });
+            public void run() {
+                if (caps == null) {
+                    caps = CapsLock.detector();
+                }
+                poll(caps);
             }
-        };
-        editor.getCaretModel().addCaretListener(listener);
-        caretListeners.put(editor, listener);
-        applyTo(editor);
+        }, 0, POLL_MS, TimeUnit.MILLISECONDS);
     }
 
-    private void detach(@NotNull Editor editor) {
-        CaretListener l = caretListeners.remove(editor);
-        if (l != null) {
-            try {
-                editor.getCaretModel().removeCaretListener(l);
-            } catch (Throwable ignored) {
-            }
-        }
-        restore(editor);
-    }
-
-    /** 还原为平台默认外观（卸载/释放时调用）。 */
-    public void restore(@NotNull Editor editor) {
-        touched.remove(editor);
+    private void poll(BooleanSupplier caps) {
         try {
-            Caret caret = editor.getCaretModel().getCurrentCaret();
-            if (caret != null && !editor.isDisposed()) {
-                caret.setVisualAttributes(CaretVisualAttributes.getDefault());
+            Instant since = activated;
+            ImeState next = ImeState.UNKNOWN;
+            if (since != null) {
+                next = caps.getAsBoolean() ? ImeState.CAPS_LOCK : stateFile.readSince(since);
             }
-        } catch (Throwable ignored) {
+            if (since != activated || disposed) {
+                return;
+            }
+            Sample previous = sample;
+            if (since != previous.activation() || next != previous.state() || (since != null && ++ticks % 4 == 0)) {
+                sample = new Sample(since, next);
+                queueRefresh();
+            }
+        } catch (LinkageError | RuntimeException e) {
+            LOG.warn("Could not refresh the input state", e);
         }
     }
 
-    public void applyTo(@NotNull Editor editor) {
-        // 注意：不能再判断 isShowing()。IDEA 启动初期编辑器尚未显示，
-        // 若在此返回，后续轮询也不会重新 attach，颜色将永久不生效。
-        if (editor.isDisposed()) {
+    private void queueRefresh() {
+        if (disposed || !refreshQueued.compareAndSet(false, true)) {
             return;
         }
-        try {
-            Caret caret = editor.getCaretModel().getCurrentCaret();
-            if (caret == null || !caret.isValid()) {
-                return;
+        ApplicationManager.getApplication().invokeLater(() -> {
+            refreshQueued.set(false);
+            if (!disposed) {
+                refresh();
             }
-
-            ImeState state = getEffectiveState();
-            Color color = colorOf(state);
-
-            // 只改颜色，形状/粗细沿用当前值（由 IdeaVim 或主题决定）
-            CaretVisualAttributes current = caret.getVisualAttributes();
-            CaretVisualAttributes.Shape shape = current != null
-                    ? current.getShape()
-                    : CaretVisualAttributes.Shape.DEFAULT;
-            CaretVisualAttributes.Weight weight = current != null
-                    ? current.getWeight()
-                    : CaretVisualAttributes.Weight.NORMAL;
-            float thickness = current != null ? current.getThickness() : 1.0f;
-
-            // 颜色已经对了就不再重复设置，避免与 IdeaVim 无意义地互相覆盖
-            if (current != null && color.equals(current.getColor())) {
-                touched.put(editor, Boolean.TRUE);
-                return;
-            }
-
-            String sig = state.name() + "|" + shape;
-            String prev = lastSignature.put(editor, sig);
-            if (!sig.equals(prev)) {
-                debugLog("applyTo offset=" + caret.getOffset()
-                        + " state=" + state.name()
-                        + " color=" + colorName(state)
-                        + " shape=" + shape
-                        + " vim=" + VimModeBridge.describeMode(editor));
-            }
-
-            caret.setVisualAttributes(
-                    new CaretVisualAttributes(color, weight, shape, thickness));
-            touched.put(editor, Boolean.TRUE);
-        } catch (Throwable ignored) {
-        }
+        }, ModalityState.any(), ignored -> disposed);
     }
 
-    private @NotNull Color colorOf(@NotNull ImeState state) {
-        switch (state) {
-            case CHINESE:
-                return COLOR_CHINESE;
-            case CAPS_LOCK:
-                return COLOR_CAPS;
-            case ENGLISH:
-            default:
-                return COLOR_ENGLISH;
+    private void refresh() {
+        Sample latest = sample;
+        ImeState current = activated != null && activated == latest.activation() ? latest.state() : ImeState.UNKNOWN;
+        Color color = switch (current) {
+            case CHINESE -> CHINESE;
+            case ENGLISH -> ENGLISH;
+            case CAPS_LOCK -> CAPS_LOCK;
+            case UNKNOWN -> null;
+        };
+        if (color == null) {
+            restore();
+            return;
         }
-    }
-
-    /** 当前实际使用的颜色名，供诊断日志输出。 */
-    private static @NotNull String colorName(@NotNull ImeState state) {
-        switch (state) {
-            case CHINESE:
-                return "RED";
-            case CAPS_LOCK:
-                return "YELLOW(caps)";
-            case ENGLISH:
-            default:
-                return "GREEN";
-        }
-    }
-
-    private void refreshAll() {
-        for (Editor editor : caretListeners.keySet()) {
-            if (!editor.isDisposed()) {
-                applyTo(editor);
+        appearances.keySet().removeIf(caret -> !caret.isValid());
+        for (var editor : EditorFactory.getInstance().getAllEditors()) {
+            if (editor.isDisposed() || !editor.getContentComponent().isShowing()) {
+                continue;
+            }
+            for (Caret caret : editor.getCaretModel().getAllCarets()) {
+                apply(caret, color);
             }
         }
     }
 
-    /**
-     * 供启动时调用：给已打开的所有编辑器套用颜色。
-     *
-     * 注意：不能只遍历 caretListeners —— 插件启动时编辑器可能早已存在，
-     * editorCreated 从未触发过，此时该集合是空的。
-     * 必须主动枚举 EditorFactory 中已有的全部编辑器。
-     */
-    public void applyToAll() {
-        try {
-            for (Editor editor : EditorFactory.getInstance().getAllEditors()) {
-                attach(editor);
+    private void apply(Caret caret, Color color) {
+        CaretVisualAttributes current = caret.getVisualAttributes();
+        Appearance previous = appearances.get(caret);
+        if (color.equals(current.getColor())) {
+            if (previous != null && current != previous.applied()) {
+                appearances.remove(caret);
             }
-        } catch (Throwable ignored) {
+            return;
         }
-        refreshAll();
+        CaretVisualAttributes original = previous != null && current == previous.applied()
+                ? previous.original() : current;
+        var applied = new CaretVisualAttributes(color, current.getWeight(), current.getShape(), current.getThickness());
+        caret.setVisualAttributes(applied);
+        appearances.put(caret, new Appearance(original, applied));
+    }
+
+    private void restore() {
+        Iterator<Map.Entry<Caret, Appearance>> entries = appearances.entrySet().iterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            Caret caret = entry.getKey();
+            Appearance appearance = entry.getValue();
+            if (caret.isValid() && caret.getVisualAttributes() == appearance.applied()) {
+                caret.setVisualAttributes(appearance.original());
+            }
+            entries.remove();
+        }
     }
 
     @Override
-    public void dispose() {
-        java.util.concurrent.ScheduledExecutorService s = capsWatcher;
-        if (s != null) {
-            s.shutdownNow();
-            capsWatcher = null;
+    public synchronized void dispose() {
+        disposed = true;
+        executor.shutdownNow();
+        var app = ApplicationManager.getApplication();
+        if (app.isDispatchThread()) {
+            restore();
+        } else if (!app.isDisposed()) {
+            app.invokeLater(this::restore, ModalityState.any());
         }
-        for (Editor editor : caretListeners.keySet()) {
-            detach(editor);
-        }
-        caretListeners.clear();
-        touched.clear();
     }
 }
