@@ -9,9 +9,14 @@ import com.intellij.openapi.editor.Caret;
 import com.intellij.openapi.editor.CaretVisualAttributes;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.wm.IdeFrame;
+import com.intellij.openapi.util.SystemInfo;
 import org.jetbrains.annotations.NotNull;
 
+import javax.swing.SwingUtilities;
 import java.awt.Color;
+import java.awt.KeyboardFocusManager;
+import java.awt.Window;
+import java.beans.PropertyChangeListener;
 import java.time.Instant;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -32,7 +37,10 @@ public final class ImeCaretService implements Disposable {
     private final RimeStateFile stateFile = new RimeStateFile(RimeStateFile.defaultPath());
     private final Map<Caret, Appearance> appearances = new IdentityHashMap<>();
     private final AtomicBoolean refreshQueued = new AtomicBoolean();
-    private final AtomicBoolean started = new AtomicBoolean();
+    private final KeyboardFocusManager focusManager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    private final PropertyChangeListener windowListener = ignored -> queueRefresh();
+    private boolean started;
+    private SquirrelFocusProbe squirrel;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "ime-caret-poller");
         thread.setDaemon(true);
@@ -49,14 +57,17 @@ public final class ImeCaretService implements Disposable {
     private record Appearance(CaretVisualAttributes original, CaretVisualAttributes applied) {}
 
     synchronized void start() {
-        if (disposed || !started.compareAndSet(false, true)) {
+        if (disposed || started) {
             return;
         }
+        started = true;
+        focusManager.addPropertyChangeListener("focusedWindow", windowListener);
         var app = ApplicationManager.getApplication();
         app.getMessageBus().connect(this).subscribe(ApplicationActivationListener.TOPIC, new ApplicationActivationListener() {
             @Override
             public void applicationActivated(@NotNull IdeFrame frame) {
                 activated = Instant.now();
+                queueRefresh();
             }
 
             @Override
@@ -75,10 +86,17 @@ public final class ImeCaretService implements Disposable {
             public void run() {
                 if (caps == null) {
                     caps = CapsLock.detector();
+                    initializeSquirrel();
                 }
                 poll(caps);
             }
         }, 0, POLL_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private synchronized void initializeSquirrel() {
+        if (!disposed && SystemInfo.isMac) {
+            squirrel = SquirrelFocusProbe.open();
+        }
     }
 
     private void poll(BooleanSupplier caps) {
@@ -86,7 +104,13 @@ public final class ImeCaretService implements Disposable {
             Instant since = activated;
             ImeState next = ImeState.UNKNOWN;
             if (since != null) {
-                next = caps.getAsBoolean() ? ImeState.CAPS_LOCK : stateFile.readSince(since);
+                next = stateFile.readSince(since);
+                if (next == ImeState.UNKNOWN && squirrel != null) {
+                    next = squirrel.read(since, Instant.now());
+                }
+                if (caps.getAsBoolean()) {
+                    next = ImeState.CAPS_LOCK;
+                }
             }
             if (since != activated || disposed) {
                 return;
@@ -122,13 +146,15 @@ public final class ImeCaretService implements Disposable {
             case CAPS_LOCK -> CAPS_LOCK;
             case UNKNOWN -> null;
         };
-        if (color == null) {
-            restore();
+        Window window = focusManager.getFocusedWindow();
+        if (color == null || window == null) {
+            restoreOutside(null);
             return;
         }
-        appearances.keySet().removeIf(caret -> !caret.isValid());
+        restoreOutside(window);
         for (var editor : EditorFactory.getInstance().getAllEditors()) {
-            if (editor.isDisposed() || !editor.getContentComponent().isShowing()) {
+            if (editor.isDisposed() || !editor.getContentComponent().isShowing()
+                    || SwingUtilities.getWindowAncestor(editor.getContentComponent()) != window) {
                 continue;
             }
             for (Caret caret : editor.getCaretModel().getAllCarets()) {
@@ -153,14 +179,20 @@ public final class ImeCaretService implements Disposable {
         appearances.put(caret, new Appearance(original, applied));
     }
 
-    private void restore() {
+    private void restoreOutside(Window window) {
         Iterator<Map.Entry<Caret, Appearance>> entries = appearances.entrySet().iterator();
         while (entries.hasNext()) {
             var entry = entries.next();
             Caret caret = entry.getKey();
             Appearance appearance = entry.getValue();
-            if (caret.isValid() && caret.getVisualAttributes() == appearance.applied()) {
-                caret.setVisualAttributes(appearance.original());
+            if (caret.isValid()) {
+                Window owner = SwingUtilities.getWindowAncestor(caret.getEditor().getContentComponent());
+                if (window != null && window == owner) {
+                    continue;
+                }
+                if (caret.getVisualAttributes() == appearance.applied()) {
+                    caret.setVisualAttributes(appearance.original());
+                }
             }
             entries.remove();
         }
@@ -169,12 +201,16 @@ public final class ImeCaretService implements Disposable {
     @Override
     public synchronized void dispose() {
         disposed = true;
+        focusManager.removePropertyChangeListener("focusedWindow", windowListener);
         executor.shutdownNow();
+        if (squirrel != null) {
+            squirrel.close();
+        }
         var app = ApplicationManager.getApplication();
         if (app.isDispatchThread()) {
-            restore();
+            restoreOutside(null);
         } else if (!app.isDisposed()) {
-            app.invokeLater(this::restore, ModalityState.any());
+            app.invokeLater(() -> restoreOutside(null), ModalityState.any());
         }
     }
 }

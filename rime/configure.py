@@ -19,6 +19,9 @@ LEGACY = {
 PATCH_HEADER = re.compile(r"""^(?:patch|"patch"|'patch')[ \t]*:[ \t]*(?P<empty>\{\}[ \t]*)?(?P<comment>#[^\r\n]*)?$""")
 PATCH_ENTRY = re.compile(r"""(?:"([^"]+)"|'([^']+)'|([^:]+?))[ \t]*:[ \t]*(.*)""")
 SCHEMA_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+SHIPPED_REPORTERS = {
+    "b9ad54b46f842e0489630bd229efe056c9c2959164766b682dc15ca4a8299f37",  # 1.1.0
+}
 
 
 def _entry(line):
@@ -131,6 +134,13 @@ def default_dir():
     return None
 
 
+def read_optional(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def configure(directory, schema, install):
     if not directory.is_dir():
         raise ValueError(f"Rime user directory not found: {directory}")
@@ -143,23 +153,25 @@ def configure(directory, schema, install):
             print(f"Check that {schema} is an installed Rime schema.", file=sys.stderr)
 
     custom = directory / f"{schema}.custom.yaml"
-    raw = custom.read_bytes() if custom.exists() else b""
-    text = raw.decode("utf-8-sig")
+    raw = read_optional(custom)
+    text = (raw or b"").decode("utf-8-sig")
     patched = update_config(text, install)
     reporter = directory / "lua" / "ime_caret.lua"
     bundled = (Path(__file__).parent / "lua" / reporter.name).read_bytes()
-    installed = reporter.read_bytes() if reporter.exists() else None
-    if install and installed is not None and installed != bundled:
-        # Future releases can recognize prior shipped revisions by hash.
-        digest = hashlib.sha256(installed).hexdigest()
+    installed = read_optional(reporter)
+    digest = hashlib.sha256(installed.replace(b"\r\n", b"\n")).hexdigest() if installed is not None else None
+    owned = installed == bundled or digest in SHIPPED_REPORTERS
+    if install and installed is not None and not owned:
         raise ValueError(f"Existing Lua file differs: {reporter} (SHA-256 {digest}).")
 
-    if install and installed is None:
+    if install and installed != bundled:
         reporter.parent.mkdir(exist_ok=True)
+        if read_optional(reporter) != installed:
+            raise ValueError(f"Lua reporter changed while processing: {reporter}. Run the command again.")
         write_atomic(reporter, bundled)
 
     if patched != text:
-        if custom.exists() and custom.read_bytes() != raw:
+        if read_optional(custom) != raw:
             raise ValueError(f"Configuration changed while processing: {custom}. Run the command again.")
         if raw:
             backup = custom.with_name(custom.name + ".ime-caret.bak")
@@ -168,13 +180,13 @@ def configure(directory, schema, install):
                     handle.write(raw)
             except FileExistsError:
                 pass
-        encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+        encoding = "utf-8-sig" if raw and raw.startswith(b"\xef\xbb\xbf") else "utf-8"
         write_atomic(custom, patched.encode(encoding))
 
     if not install:
         configs = directory.glob("*.yaml")
         if not any(b"lua_processor@*ime_caret" in config.read_bytes() for config in configs):
-            if installed == bundled:
+            if owned and read_optional(reporter) == installed:
                 reporter.unlink()
             elif installed is not None:
                 print(f"Kept modified Lua file: {reporter}", file=sys.stderr)

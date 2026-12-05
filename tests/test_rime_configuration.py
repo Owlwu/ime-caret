@@ -1,7 +1,9 @@
+import hashlib
 import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 module = Path(__file__).resolve().parents[1] / "rime" / "configure.py"
 spec = importlib.util.spec_from_file_location("configure_rime", module)
@@ -64,6 +66,22 @@ class PatchTests(unittest.TestCase):
         for text in ('patch: {key: value}\n', '{patch: {}}\n'):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 rime.update_config(text, True)
+
+    def test_replaces_a_shipped_revision_but_leaves_a_modified_script(self):
+        original = b"-- previous reporter\n"
+        digest = hashlib.sha256(original).hexdigest()
+        with tempfile.TemporaryDirectory() as parent, patch.object(rime, "SHIPPED_REPORTERS", {digest}):
+            directory = Path(parent)
+            (directory / "rime_ice.schema.yaml").touch()
+            (directory / "lua").mkdir()
+            reporter = directory / "lua" / "ime_caret.lua"
+            reporter.write_bytes(b"-- previous reporter\r\n")
+            rime.configure(directory, "rime_ice", True)
+            self.assertEqual(reporter.read_bytes(), (module.parent / "lua" / reporter.name).read_bytes())
+            reporter.write_bytes(original + b"-- user modification\n")
+            with self.assertRaises(ValueError):
+                rime.configure(directory, "rime_ice", True)
+            self.assertEqual(reporter.read_bytes(), original + b"-- user modification\n")
 
     def test_keeps_reporter_if_another_schema_uses_it(self):
         with tempfile.TemporaryDirectory() as parent:

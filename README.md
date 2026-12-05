@@ -51,7 +51,11 @@ python3 rime/configure.py uninstall
 
 ## 状态行为
 
-Lua 在按键按下和 `ascii_mode` 变更时发布状态文件，状态文件只包含 `ascii=0` 或 `ascii=1`。返回 IDE 后，上一次激活之前写入的记录会被忽略，光标保持原色直到 Rime 再次上报。跨窗口时通常需要在编辑器里按一次键或切换 Rime 中英文。同一 IDE 的两个窗口如果保持应用处于前台，可能仍要等待下一次 Rime 上报。系统自带输入法与其他第三方输入法的模式不在支持范围内。
+Windows 的小狼毫 0.17.0 在 TSF 输入线程获得焦点时会发送内部查询。Lua 使用该事件上报模式和客户端可执行文件名，IDE 只接收自己的上报。即便小狼毫比 IDE 稍早收到焦点事件，也可以直接恢复颜色。没有这类上报时，光标保持原色，等候当前客户端的下一次有效状态。插件不会模拟按键或切换输入法模式。
+
+macOS 上，包含鼠须管上游 [#1070](https://github.com/rime/squirrel/pull/1070) 的构建支持在焦点切换后直接查询状态。没有该接口的版本继续使用 Lua 的按键和状态变更上报，切回 IDE 可能仍需等到首次输入。系统自带输入法与其他第三方输入法的模式不在支持范围内。
+
+从 1.1.0 升级时，请同时安装 1.1.1 插件和新版 Lua，再从 Rime 菜单重新部署。安装命令会自动替换随 1.1.0 提供的原版 Lua，并保留自行修改过的 Lua 文件。
 
 如果光标颜色闪烁，请检查是否有其他插件同时设置编辑器光标颜色。
 
@@ -69,6 +73,6 @@ Lua 在按键按下和 `ascii_mode` 变更时发布状态文件，状态文件�
 ./gradlew check buildPlugin verifyPluginStructure
 ```
 
-构建产物是 `build/distributions/ime-caret-1.1.0.zip`。Windows 内网环境也可使用 `build.ps1` 通过本地 IDE 库离线打包，例如 `.\build.ps1 -IdeaHome 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.1' -JavaHome 'C:\Java\jdk-25'`，产出的 JAR 位于 `dist/` 下。
+构建产物是 `build/distributions/ime-caret-1.1.1.zip`。Windows 内网环境也可使用 `build.ps1` 通过本地 IDE 库离线打包，例如 `.\build.ps1 -IdeaHome 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.1' -JavaHome 'C:\Java\jdk-25'`，产出的 JAR 位于 `dist/` 下。
 
 配置脚本的回归测试使用 `python3 -m unittest discover -s tests`（Windows 可用 py -3）。Lua 上报测试使用 `lua tests/test_rime_reporter.lua <空的临时目录>`。
