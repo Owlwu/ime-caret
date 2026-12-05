@@ -1,0 +1,7 @@
+/.gradle/
+/.idea/
+/build/
+/dist/
+/out/
+/.DS_Store
+__pycache__/
