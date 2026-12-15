@@ -1,6 +1,8 @@
 # IME Caret Color
 
-在 JetBrains 编辑器里用光标颜色显示 Rime 的中英文模式。Windows 小狼毫（Weasel）和 macOS 鼠须管（Squirrel）使用同一个插件 ZIP。Windows 试用版直接从系统读取小狼毫状态。
+在 JetBrains 编辑器里用光标颜色显示 Rime 的中英文模式和 Caps Lock 状态。当前预览版为 **1.2.0-preview.2**，适用于 JetBrains 2026.2 系列桌面 IDE。
+
+Windows 小狼毫用户只需安装插件 ZIP。macOS 鼠须管用户还需要配置 Lua 上报。两个平台使用同一个 ZIP。
 
 | 状态 | 颜色 |
 | --- | --- |
@@ -11,33 +13,47 @@
 
 插件保留 IdeaVim 或编辑器决定的光标形状和粗细，只在内存中修改光标外观。
 
-## 环境
+## 兼容性与验证范围
 
-- JetBrains IDE 2026.2（build 262）。Gradle 构建以 IntelliJ IDEA 2026.2.1 SDK 为基准。
+在 **Help → About** 中查看 Build 编号。当前插件声明的安装范围为 `262` 到 `262.*`，例如 `IU-262.10968.63`。2026.1 及更早版本、2026.3 及更高版本均在范围外。详见 [JetBrains 构建号规则](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)。
+
+| 环境 | 已验证的内容 |
+| --- | --- |
+| IntelliJ IDEA 2026.2.1、2026.2.3 | 使用对应 SDK 完成构建、Java 单测和插件结构校验 |
+| PyCharm、WebStorm 2026.2.3 | 使用各自 SDK 通过同样的检查，编辑器内的实际变色待验证 |
+| Windows + 小狼毫 | 已收到切回 IDEA 后中英文颜色正确的反馈。preview.2 的 Caps Lock 修复待实机复测 |
+| macOS + 鼠须管 | 配置脚本和 Lua 上报测试通过，实际输入法联动待复测 |
+
+其他 262 系列 IDE 尚未逐一验证。中英文识别仅适配小狼毫和鼠须管。Linux、远程开发和其他输入法的中英文模式暂不在支持范围内。
+
+## 输入法要求
+
 - Windows 使用小狼毫，试用版以小狼毫 0.17.0 的 Windows TSF 实现为基准。
 - macOS 使用鼠须管。Lua 上报需要 librime-lua，自动安装脚本需要 Python 3.9 或以上。脚本默认配置雾凇拼音（方案 ID 为 rime_ice）。使用其他方案时传入实际的方案 ID。
 
 ## 安装
 
-从 [构建](#构建) 获取插件 ZIP，在 JetBrains 的 **Settings → Plugins → Install Plugin from Disk** 中安装并重启。
+拿到 `ime-caret-1.2.0-preview.2.zip` 后，在 **Settings → Plugins → 齿轮菜单 → Install Plugin from Disk** 中直接选择该 ZIP，重启 IDE。使用源码时请先按[构建](#构建)生成插件包。GitHub 的 **Download ZIP** 下载的是源码。
 
 ### Windows
 
-安装插件后，在 IDEA 编辑器里选中小狼毫并切换中英文。试用版无需安装 Lua、修改 Rime 配置或重新部署。
+安装插件后，在编辑器里选中小狼毫并切换中英文。无需安装 Python、Lua 或单独的 JDK，也无需修改 Rime 配置或重新部署。
+
+1. 在中英文之间切换，观察光标是否在红色和绿色之间变化。
+2. 开启 Caps Lock，松开按键后光标应保持黄色。关闭后应恢复当前输入模式的颜色。
+3. 用 Alt+Tab 切出再切回 IDE，检查首次输入前的颜色。关闭 Caps Lock 并切换到其他输入法，光标应恢复原色。
 
 如果装过 1.1.x 的小狼毫上报脚本，可以运行 `.\rime\uninstall-rime.ps1` 清理旧配置（使用与安装相同的参数），再从小狼毫托盘菜单选择 **重新部署**。
 
 ### macOS
 
-文件默认位于 `~/Library/Rime`。终端命令如下。
+文件默认位于 `~/Library/Rime`。在与插件版本对应的源码根目录中执行安装命令。
 
 ```sh
 python3 rime/configure.py install
-# 卸载上报
-python3 rime/configure.py uninstall
 ```
 
-安装后从鼠须管输入法菜单选择 **重新部署**，再回到 IDEA 编辑器切换中英文。
+其他方案可指定方案 ID，例如 `python3 rime/configure.py install --schema luna_pinyin`。安装后从鼠须管输入法菜单选择 **重新部署**，再回到编辑器切换中英文。卸载上报时执行 `python3 rime/configure.py uninstall`，带上与安装时相同的参数，随后重新部署。
 
 自动安装只修改目标方案的补丁条目，保留首次改动前的 `.ime-caret.bak`，重复安装和卸载都会保留之后对其他条目的修改。若脚本报告补丁键冲突或不支持的 YAML 布局，手动将 `rime/lua/ime_caret.lua` 复制到 Rime 用户目录的 lua 子目录，把 `lua_processor@*ime_caret` 放到该方案的 `engine/processors` 中、紧邻 `ascii_composer` 之前，再重新部署。已使用 1.0.0 的用户可直接运行新安装命令迁移旧版补丁。旧版备份仍保留供查阅。
 
