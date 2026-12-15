@@ -18,6 +18,11 @@ final class CapsLock {
         long CGEventSourceFlagsState(int state);
     }
 
+    static boolean windowsEnabled(short keyState) {
+        // The low bit is the toggle, the high bit only indicates a held key.
+        return (keyState & 1) != 0;
+    }
+
     static BooleanSupplier detector() {
         if (SystemInfo.isMac) {
             try {

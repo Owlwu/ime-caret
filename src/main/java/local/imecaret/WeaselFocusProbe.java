@@ -24,10 +24,12 @@ final class WeaselFocusProbe implements AutoCloseable {
     private static final int WH_GETMESSAGE = 3;
     private static final int HC_ACTION = 0;
     private static final int PM_REMOVE = 1;
+    private static final int VK_CAPITAL = 0x14;
     private static final long MAX_SAMPLE_AGE = TimeUnit.MILLISECONDS.toNanos(250);
 
     public interface WindowMessages extends StdCallLibrary {
         boolean PostMessageW(HWND window, int message, WPARAM wParam, LPARAM lParam);
+        short GetKeyState(int virtualKey);
     }
 
     public interface GetMessageHook extends HOOKPROC {
@@ -134,7 +136,9 @@ final class WeaselFocusProbe implements AutoCloseable {
         ImeState state = ImeState.UNKNOWN;
         try {
             if (request.target().window().equals(user.GetForegroundWindow())) {
-                state = tsf.read();
+                // GetKeyState tracks the input queue of the calling window thread.
+                state = CapsLock.windowsEnabled(messages.GetKeyState(VK_CAPITAL))
+                        ? ImeState.CAPS_LOCK : tsf.read();
             }
         } catch (LinkageError | RuntimeException e) {
             if (!readErrorLogged) {

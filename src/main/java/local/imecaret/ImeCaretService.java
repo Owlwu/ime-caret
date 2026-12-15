@@ -122,7 +122,7 @@ public final class ImeCaretService implements Disposable {
             ImeState next = ImeState.UNKNOWN;
             if (since != null) {
                 next = readMode(since);
-                if (caps.getAsBoolean()) {
+                if (weasel == null && caps.getAsBoolean()) {
                     next = ImeState.CAPS_LOCK;
                 }
             }

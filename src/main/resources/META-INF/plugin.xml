@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>local.imecaret</id>
     <name>IME Caret Color</name>
-    <version>1.2.0-preview.1</version>
+    <version>1.2.0-preview.2</version>
     <vendor>local</vendor>
     <idea-version since-build="262" until-build="262.*"/>
     <description><![CDATA[

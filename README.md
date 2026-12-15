@@ -67,6 +67,6 @@ macOS 从 1.1.0 升级时，请同时更新插件和 Lua，再从鼠须管菜单
 ./gradlew check buildPlugin verifyPluginStructure
 ```
 
-构建产物是 `build/distributions/ime-caret-1.2.0-preview.1.zip`。Windows 内网环境也可使用 `build.ps1` 通过本地 IDE 库离线打包，例如 `.\build.ps1 -IdeaHome 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.1' -JavaHome 'C:\Java\jdk-25'`，产出的 JAR 位于 `dist/` 下。
+构建产物是 `build/distributions/ime-caret-1.2.0-preview.2.zip`。Windows 内网环境也可使用 `build.ps1` 通过本地 IDE 库离线打包，例如 `.\build.ps1 -IdeaHome 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.1' -JavaHome 'C:\Java\jdk-25'`，产出的 JAR 位于 `dist/` 下。
 
 配置脚本的回归测试使用 `python3 -m unittest discover -s tests`（Windows 可用 py -3）。Lua 上报测试使用 `lua tests/test_rime_reporter.lua <空的临时目录>`。
