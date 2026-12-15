@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "local.imecaret"
-version = "1.1.1"
+version = "1.2.0-preview.1"
 
 repositories {
     mavenCentral()

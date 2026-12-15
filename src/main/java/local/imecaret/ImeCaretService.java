@@ -34,13 +34,14 @@ public final class ImeCaretService implements Disposable {
     private static final Color CAPS_LOCK = new Color(0xE8B31E);
     private static final long POLL_MS = 50;
 
-    private final RimeStateFile stateFile = new RimeStateFile(RimeStateFile.defaultPath());
+    private final RimeStateFile stateFile = SystemInfo.isMac ? new RimeStateFile(RimeStateFile.defaultPath()) : null;
     private final Map<Caret, Appearance> appearances = new IdentityHashMap<>();
     private final AtomicBoolean refreshQueued = new AtomicBoolean();
     private final KeyboardFocusManager focusManager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     private final PropertyChangeListener windowListener = ignored -> queueRefresh();
     private boolean started;
     private SquirrelFocusProbe squirrel;
+    private WeaselFocusProbe weasel;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "ime-caret-poller");
         thread.setDaemon(true);
@@ -86,17 +87,33 @@ public final class ImeCaretService implements Disposable {
             public void run() {
                 if (caps == null) {
                     caps = CapsLock.detector();
-                    initializeSquirrel();
+                    initializeProbe();
                 }
                 poll(caps);
             }
         }, 0, POLL_MS, TimeUnit.MILLISECONDS);
     }
 
-    private synchronized void initializeSquirrel() {
-        if (!disposed && SystemInfo.isMac) {
+    private synchronized void initializeProbe() {
+        if (disposed) {
+            return;
+        }
+        if (SystemInfo.isWindows) {
+            weasel = WeaselFocusProbe.open();
+        } else if (SystemInfo.isMac) {
             squirrel = SquirrelFocusProbe.open();
         }
+    }
+
+    private ImeState readMode(Instant since) {
+        if (weasel != null) {
+            return weasel.read(since);
+        }
+        if (stateFile == null) {
+            return ImeState.UNKNOWN;
+        }
+        ImeState mode = stateFile.readSince(since);
+        return mode == ImeState.UNKNOWN && squirrel != null ? squirrel.read(since, Instant.now()) : mode;
     }
 
     private void poll(BooleanSupplier caps) {
@@ -104,10 +121,7 @@ public final class ImeCaretService implements Disposable {
             Instant since = activated;
             ImeState next = ImeState.UNKNOWN;
             if (since != null) {
-                next = stateFile.readSince(since);
-                if (next == ImeState.UNKNOWN && squirrel != null) {
-                    next = squirrel.read(since, Instant.now());
-                }
+                next = readMode(since);
                 if (caps.getAsBoolean()) {
                     next = ImeState.CAPS_LOCK;
                 }
@@ -203,6 +217,9 @@ public final class ImeCaretService implements Disposable {
         disposed = true;
         focusManager.removePropertyChangeListener("focusedWindow", windowListener);
         executor.shutdownNow();
+        if (weasel != null) {
+            weasel.close();
+        }
         if (squirrel != null) {
             squirrel.close();
         }
