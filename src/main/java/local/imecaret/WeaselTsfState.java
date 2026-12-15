@@ -15,7 +15,7 @@ import com.sun.jna.ptr.PointerByReference;
 import com.sun.jna.win32.StdCallLibrary;
 
 final class WeaselTsfState {
-    private static final String WEASEL_CLSID = "A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A";
+    private static final GUID WEASEL_CLSID = new GUID("A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A");
     private static final String KEYBOARD_TIP = "34745C63-B2F0-4784-8B67-5E12C8701A31";
     private static final String CONVERSION_MODE = "CCF05DD8-4A87-11D7-A6E2-00065B84435C";
     private static final String PROFILE_MANAGER = "71C6E74C-0F28-11D8-A82A-00065B84435C";
@@ -43,6 +43,10 @@ final class WeaselTsfState {
         public int capabilities;
         public HKL layout;
         public int flags;
+
+        boolean isWeasel() {
+            return type == TF_PROFILETYPE_INPUTPROCESSOR && WEASEL_CLSID.equals(clsid);
+        }
     }
 
     private final Msctf tsf = Native.load("msctf", Msctf.class);
@@ -50,7 +54,10 @@ final class WeaselTsfState {
     private final GUID conversionMode = new GUID(CONVERSION_MODE);
     private final REFIID profileManager = new REFIID(new IID(PROFILE_MANAGER));
     private final REFIID compartmentManager = new REFIID(new IID(COMPARTMENT_MANAGER));
-    private final GUID weasel = new GUID(WEASEL_CLSID);
+
+    static ImeState conversionState(int flags) {
+        return (flags & TF_CONVERSIONMODE_NATIVE) != 0 ? ImeState.CHINESE : ImeState.ENGLISH;
+    }
 
     // Called on the Windows thread that owns the foreground IDEA window.
     ImeState read() {
@@ -73,7 +80,7 @@ final class WeaselTsfState {
                     if (mode.call(GET_VALUE, value) != 0 || value.getVarType().intValue() != Variant.VT_I4) {
                         return ImeState.UNKNOWN;
                     }
-                    return (value.intValue() & TF_CONVERSIONMODE_NATIVE) != 0 ? ImeState.CHINESE : ImeState.ENGLISH;
+                    return conversionState(value.intValue());
                 } finally {
                     OleAuto.INSTANCE.VariantClear(value);
                 }
@@ -92,9 +99,7 @@ final class WeaselTsfState {
                 return false;
             }
             var active = new InputProcessorProfile();
-            return manager.call(GET_ACTIVE_PROFILE, keyboardTip, active) == 0
-                    && active.type == TF_PROFILETYPE_INPUTPROCESSOR
-                    && weasel.equals(active.clsid);
+            return manager.call(GET_ACTIVE_PROFILE, keyboardTip, active) == 0 && active.isWeasel();
         }
     }
 

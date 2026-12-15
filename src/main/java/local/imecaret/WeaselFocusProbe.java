@@ -35,7 +35,7 @@ final class WeaselFocusProbe implements AutoCloseable {
     }
 
     private record Target(HWND window, Instant activation) {}
-    private record Request(Target target, int id) {}
+    private record Request(Target target, int id, long sentAt) {}
     private record Reply(Target target, ImeState state, long readAt) {}
 
     private final User32 user = User32.INSTANCE;
@@ -81,8 +81,10 @@ final class WeaselFocusProbe implements AutoCloseable {
 
         var target = new Target(foreground, activation);
         Request previous = pending.get();
-        if (previous == null || !target.equals(previous.target())) {
-            var request = new Request(target, ++nextRequestId);
+        long now = System.nanoTime();
+        // A window can discard a posted message during a focus or modal transition.
+        if (previous == null || !target.equals(previous.target()) || now - previous.sentAt() > MAX_SAMPLE_AGE) {
+            var request = new Request(target, ++nextRequestId, now);
             pending.set(request);
             if (!messages.PostMessageW(foreground, message, new WPARAM(request.id()), new LPARAM(0))) {
                 pending.compareAndSet(request, null);
@@ -140,8 +142,9 @@ final class WeaselFocusProbe implements AutoCloseable {
                 LOG.warn("Could not read the Weasel TSF state", e);
             }
         } finally {
-            reply = new Reply(request.target(), state, System.nanoTime());
-            pending.compareAndSet(request, null);
+            if (pending.compareAndSet(request, null)) {
+                reply = new Reply(request.target(), state, System.nanoTime());
+            }
         }
     }
 
