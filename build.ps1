@@ -15,10 +15,12 @@ if (-not (Test-Path $javac) -or -not (Test-Path $jar)) {
     throw 'Provide a JDK 25 with javac.exe and jar.exe through -JavaHome.'
 }
 $productInfo = Get-Content (Join-Path $IdeaHome 'product-info.json') -Raw | ConvertFrom-Json
-if ($productInfo.buildNumber -notmatch '^(?:[A-Z]+-)?262\.') {
-    throw 'Provide a JetBrains 2026.2 IDE (build 262).'
+if ($productInfo.buildNumber -notmatch '^(?:[A-Z]+-)?263\.') {
+    throw 'Provide a JetBrains 2026.3 IDE (build 263).'
 }
-$libs = Get-ChildItem (Join-Path $IdeaHome 'lib') -Filter '*.jar' -File -Recurse
+$platformLib = Join-Path $IdeaHome 'lib'
+$jnaLib = Join-Path $IdeaHome 'plugins\jna-plugin\lib'
+$libs = Get-ChildItem -Path $platformLib, $jnaLib -Filter '*.jar' -File -Recurse
 if (-not $libs) {
     throw 'No platform libraries found.'
 }

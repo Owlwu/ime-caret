@@ -1,14 +1,15 @@
 <idea-plugin>
     <id>local.imecaret</id>
     <name>IME Caret Color</name>
-    <version>1.2.0-preview.2</version>
+    <version>1.2.0-preview.3</version>
     <vendor>local</vendor>
-    <idea-version since-build="262" until-build="262.*"/>
+    <idea-version since-build="263" until-build="263.*"/>
     <description><![CDATA[
         Show the Rime input mode on the editor caret for Weasel on Windows and Squirrel on macOS.<br/>
         中文红色，英文绿色，Caps Lock 黄色。沿用原有光标形状。
     ]]></description>
     <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.jna</depends>
     <extensions defaultExtensionNs="com.intellij">
         <applicationService serviceImplementation="local.imecaret.ImeCaretService"/>
         <postStartupActivity implementation="local.imecaret.ImeCaretStartupActivity"/>

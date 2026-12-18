@@ -1,6 +1,6 @@
 # IME Caret Color
 
-在 JetBrains 编辑器里用光标颜色显示 Rime 的中英文模式和 Caps Lock 状态。当前预览版为 **1.2.0-preview.2**，适用于 JetBrains 2026.2 系列桌面 IDE。
+在 JetBrains 编辑器里用光标颜色显示 Rime 的中英文模式和 Caps Lock 状态。当前预览版为 **1.2.0-preview.3**，本次适配 Windows 上的 IntelliJ IDEA、WebStorm 和 DataGrip 2026.3。
 
 Windows 小狼毫用户只需安装插件 ZIP。macOS 鼠须管用户还需要配置 Lua 上报。两个平台使用同一个 ZIP。
 
@@ -15,16 +15,15 @@ Windows 小狼毫用户只需安装插件 ZIP。macOS 鼠须管用户还需要�
 
 ## 兼容性与验证范围
 
-在 **Help → About** 中查看 Build 编号。当前插件声明的安装范围为 `262` 到 `262.*`，例如 `IU-262.10968.63`。2026.1 及更早版本、2026.3 及更高版本均在范围外。详见 [JetBrains 构建号规则](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)。
+在 **Help → About** 中查看 Build 编号。preview.3 适用于 `263.*`，2026.2（`262.*`）用户请继续使用 preview.2。详见 [JetBrains 构建号规则](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)。
 
-| 环境 | 已验证的内容 |
-| --- | --- |
-| IntelliJ IDEA 2026.2.1、2026.2.3 | 使用对应 SDK 完成构建、Java 单测和插件结构校验 |
-| PyCharm、WebStorm 2026.2.3 | 使用各自 SDK 通过同样的检查，编辑器内的实际变色待验证 |
-| Windows + 小狼毫 | 已收到切回 IDEA 后中英文颜色正确的反馈。preview.2 的 Caps Lock 修复待实机复测 |
-| macOS + 鼠须管 | 配置脚本和 Lua 上报测试通过，实际输入法联动待复测 |
+| Windows x64 版本 | 构建号 | JetBrains Plugin Verifier |
+| --- | --- | --- |
+| IntelliJ IDEA 2026.3.2 | `IU-263.9005.84` | 兼容 |
+| WebStorm 2026.3.2 | `WS-263.9005.87` | 兼容 |
+| DataGrip 2026.3.2 | `DB-263.9005.88` | 兼容 |
 
-其他 262 系列 IDE 尚未逐一验证。中英文识别仅适配小狼毫和鼠须管。Linux、远程开发和其他输入法的中英文模式暂不在支持范围内。
+同一份 ZIP 已使用上述 Windows 发行包的平台库和内置 JNA 插件完成静态兼容性检查。Windows 实机输入法联动待验证。本次验证范围限于表中的三个版本。
 
 ## 输入法要求
 
@@ -33,11 +32,11 @@ Windows 小狼毫用户只需安装插件 ZIP。macOS 鼠须管用户还需要�
 
 ## 安装
 
-拿到 `ime-caret-1.2.0-preview.2.zip` 后，在 **Settings → Plugins → 齿轮菜单 → Install Plugin from Disk** 中直接选择该 ZIP，重启 IDE。使用源码时请先按[构建](#构建)生成插件包。GitHub 的 **Download ZIP** 下载的是源码。
+拿到 `ime-caret-1.2.0-preview.3.zip` 后，在 **Settings → Plugins → 齿轮菜单 → Install Plugin from Disk** 中直接选择该 ZIP，重启 IDE。使用源码时请先按[构建](#构建)生成插件包。GitHub 的 **Download ZIP** 下载的是源码。
 
 ### Windows
 
-安装插件后，在编辑器里选中小狼毫并切换中英文。无需安装 Python、Lua 或单独的 JDK，也无需修改 Rime 配置或重新部署。
+确认 IDE 内置的 **Java Native Access (JNA)** 插件已启用。安装本插件后，在代码编辑器或 DataGrip 的 SQL 控制台中选中小狼毫并切换中英文。无需安装 Python、Lua 或单独的 JDK，也无需修改 Rime 配置或重新部署。
 
 1. 在中英文之间切换，观察光标是否在红色和绿色之间变化。
 2. 开启 Caps Lock，松开按键后光标应保持黄色。关闭后应恢复当前输入模式的颜色。
@@ -61,7 +60,7 @@ python3 rime/configure.py install
 
 ## 状态行为
 
-Windows 插件在 IDEA 前台窗口所属的线程上读取 TSF 转换模式。切换到其他输入法，或小狼毫状态暂时不可读时，光标恢复原有颜色。Caps Lock 保持黄色优先。
+Windows 插件在 IDE 前台窗口所属的线程上读取 TSF 转换模式。切换到其他输入法，或小狼毫状态暂时不可读时，光标恢复原有颜色。Caps Lock 保持黄色优先。
 
 macOS 上，包含鼠须管上游 [#1070](https://github.com/rime/squirrel/pull/1070) 的构建支持在焦点切换后直接查询状态。没有该接口的版本继续使用 Lua 的按键和状态变更上报，切回 IDE 可能仍需等到首次输入。系统自带输入法与其他第三方输入法的模式不在支持范围内。
 
@@ -71,7 +70,7 @@ macOS 从 1.1.0 升级时，请同时更新插件和 Lua，再从鼠须管菜单
 
 ## 构建
 
-需要 JDK 25。Gradle Wrapper 默认下载 IDEA 2026.2.1，也可指定已安装的 262 版 IDE，例如 `-PlocalIde="/Applications/IntelliJ IDEA.app"`。
+需要 JDK 25。Gradle Wrapper 默认下载 IDEA 2026.3.2，也可指定已安装的 263 版 IDE，例如 `-PlocalIde="C:\Program Files\JetBrains\IntelliJ IDEA 2026.3.2"`。
 
 ```powershell
 # Windows
@@ -83,6 +82,6 @@ macOS 从 1.1.0 升级时，请同时更新插件和 Lua，再从鼠须管菜单
 ./gradlew check buildPlugin verifyPluginStructure
 ```
 
-构建产物是 `build/distributions/ime-caret-1.2.0-preview.2.zip`。Windows 内网环境也可使用 `build.ps1` 通过本地 IDE 库离线打包，例如 `.\build.ps1 -IdeaHome 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.2.1' -JavaHome 'C:\Java\jdk-25'`，产出的 JAR 位于 `dist/` 下。
+构建产物是 `build/distributions/ime-caret-1.2.0-preview.3.zip`。Windows 内网环境也可使用 `build.ps1` 通过本地 IDE 库离线打包，例如 `.\build.ps1 -IdeaHome 'C:\Program Files\JetBrains\IntelliJ IDEA 2026.3.2' -JavaHome 'C:\Java\jdk-25'`，产出的 JAR 位于 `dist/` 下。
 
 配置脚本的回归测试使用 `python3 -m unittest discover -s tests`（Windows 可用 py -3）。Lua 上报测试使用 `lua tests/test_rime_reporter.lua <空的临时目录>`。

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "local.imecaret"
-version = "1.2.0-preview.2"
+version = "1.2.0-preview.3"
 
 repositories {
     mavenCentral()
@@ -20,8 +20,9 @@ dependencies {
         if (localIde.isPresent) {
             local(localIde.get())
         } else {
-            intellijIdea("2026.2.1")
+            intellijIdea("2026.3.2")
         }
+        bundledPlugin("com.intellij.modules.jna")
     }
 }
 
@@ -31,8 +32,8 @@ intellijPlatform {
 
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = "262"
-            untilBuild = "262.*"
+            sinceBuild = "263"
+            untilBuild = "263.*"
         }
     }
 }
